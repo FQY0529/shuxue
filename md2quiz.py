@@ -61,6 +61,7 @@ def parse_markdown(md_text):
     cur_ans = []        # 当前答案行
     in_answer = False
     pending_choice = None  # 选择题累积
+    pending_topic = ''     # 待分配的知识点
 
     def flush_choice():
         nonlocal pending_choice
@@ -79,7 +80,8 @@ def parse_markdown(md_text):
             if cur:
                 cur['solution'] = '\n'.join(cur_ans).strip()
                 flush_card(cur)
-            cur = {'type': 'card', 'label': m.group(1).strip(), 'stem': [], 'solution': [], 'topic': ''}
+            cur = {'type': 'card', 'label': m.group(1).strip(), 'stem': [], 'solution': [], 'topic': pending_topic}
+            pending_topic = ''
             in_answer = False
             cur_ans = []
             continue
@@ -101,6 +103,12 @@ def parse_markdown(md_text):
             flush_choice()
             continue
 
+        # 处理 ### 之前的 > 知识点：行
+        mt = re.match(r'^>\s*知识点[:：]\s*(.+)$', s)
+        if mt and cur is None and pending_choice is None:
+            pending_topic = mt.group(1).strip()
+            continue
+
         if cur is not None:
             mt = re.match(r'^>\s*知识点[:：]\s*(.+)$', s)
             if mt:
@@ -118,12 +126,14 @@ def parse_markdown(md_text):
         if s.startswith('### ') or s.startswith('## '):
             flush_choice()
             pending_choice = {'type': 'choice', 'label': s.lstrip('#').strip(),
-                              'stem': [], 'options': [], 'answer': '', 'topic': ''}
+                              'stem': [], 'options': [], 'answer': '', 'topic': pending_topic}
+            pending_topic = ''
             continue
         if pending_choice is not None:
             mt = re.match(r'^>\s*知识点[:：]\s*(.+)$', s)
             if mt:
                 pending_choice['topic'] = mt.group(1).strip()
+                pending_topic = ''
                 continue
             mo = opt_re.match(s)
             if mo:
@@ -240,7 +250,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei
 .tag{font-size:11px;padding:4px 12px;border-radius:8px;font-weight:600;letter-spacing:.3px}
 .tag.choice{background:var(--primary-light);color:var(--primary)}
 .tag.judge{background:#fff4e6;color:#e8852a}
-.tag.card{background:var(--success-light);color:var(--success)}
+.tag.card,.tag.fill,.tag.calc,.tag.comp{background:var(--success-light);color:var(--success)}
 .stem{font-size:16px;line-height:1.8}
 .stem p{margin:0 0 12px}
 .stem p:last-child{margin-bottom:0}
@@ -283,6 +293,8 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei
 .next-btn{display:block;width:100%;margin-top:14px;padding:15px 0;border-radius:14px;background:linear-gradient(135deg,var(--primary),var(--primary-dark));color:#fff;font-size:15px;border:none;cursor:pointer;font-weight:600;transition:all .25s;box-shadow:0 6px 20px rgba(91,110,245,.3)}
 .next-btn:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(91,110,245,.35)}
 .next-btn:active{transform:scale(.97)}
+.next-btn.ghost{background:#fff;color:#666;border:2px solid var(--border);box-shadow:none;font-size:14px;padding:12px 0}
+.next-btn.ghost:hover{border-color:var(--primary);color:var(--primary)}
 
 .empty{text-align:center;color:var(--muted);padding:80px 20px;font-size:15px}
 @media print{.header,.topicbar{display:none}}
@@ -307,8 +319,7 @@ __KATEX_JS__
 <script>
 const QUIZ = __QUIZ__;
 const KEY = 'quiz_' + QUIZ.title.replace(/[\\/:*?"<>|\s]+/g,'_');
-let state = {};
-try{ state = JSON.parse(localStorage.getItem(KEY) || '{}'); }catch(e){ state = {}; }
+let state = {};  // 不恢复历史状态，每次打开都是全新的
 function save(){ localStorage.setItem(KEY, JSON.stringify(state)); }
 const $ = s => document.querySelector(s);
 let mode = 'seq', order = [], topicFilter = '', curIdx = 0;
@@ -350,6 +361,9 @@ function render(){
   }
   if(curIdx >= order.length) curIdx = 0;
   const q = qById(order[curIdx]);
+  // 标记当前题为已访问
+  if(!state[q.id]) state[q.id] = {};
+  state[q.id].visited = true;
   list.innerHTML = cardHTML(q);
   renderBar(); renderTopicBar();
   if(window.renderMathInElement){
@@ -378,7 +392,7 @@ function cardHTML(q){
       }).join('');
       const right = st.picked && ans.length > 0 && ans.split('').every(k => st.picked.includes(k)) && st.picked.length === ans.length;
       body = `<div class="opts">${opts}</div>`;
-      body += `<div class="answer"><div class="ah ${right?'ok':'no'}">${right?'回答正确':'回答错误，正确答案：'+ans.split('').join('、')}</div>${q.solution?`<div class="sol">${esc(q.solution)}</div>`:''}</div>`;
+      body += `<div class="answer"><div class="ah ${right?'ok':'no'}">${right?'回答正确':'回答错误'}</div>${q.solution?`<div class="sol">${esc(q.solution)}</div>`:''}</div>`;
     }
   } else if(q.type === 'judge'){
     if(!flipped){
@@ -392,11 +406,12 @@ function cardHTML(q){
       const right = picked === String(rightAns);
       const btnCls = (val, label) => {
         let cls = 'opt';
-        if(picked === val){ cls += rightAns === String(val) ? ' right' : ' wrong'; }
+        if(picked === val){ cls += String(rightAns) === val ? ' right' : ' wrong'; }
+        else if(val === String(rightAns)){ cls += ' right'; }
         return `<button class="${cls}" style="justify-content:center;font-size:15px">${label}</button>`;
       };
       body = `<div class="opts" style="flex-direction:row;gap:12px">${btnCls('true','正确')}${btnCls('false','错误')}</div>`;
-      body += `<div class="answer"><div class="ah ${right?'ok':'no'}">${right?'回答正确':'回答错误，正确答案：'+(rightAns?'正确':'错误')}</div>${q.solution?`<div class="sol">${esc(q.solution)}</div>`:''}</div>`;
+      body += `<div class="answer"><div class="ah ${right?'ok':'no'}">${right?'回答正确':'回答错误'}</div>${q.solution?`<div class="sol">${esc(q.solution)}</div>`:''}</div>`;
     }
   } else {
     if(!flipped){
@@ -407,10 +422,12 @@ function cardHTML(q){
     }
   }
   const nextLabel = curIdx < order.length - 1 ? '下一题' : '完成';
+  const prevLabel = curIdx > 0 ? '上一题' : '';
   return `<div class="qcard">
-    <div class="qhead"><span class="tag ${q.type}">${q.type==='card'?'计算/证明':(q.type==='judge'?'判断':'选择')}</span></div>
+    <div class="qhead"><span class="tag ${q.type}">${({judge:'判断',choice:'选择',fill:'填空',calc:'计算',comp:'综合',card:'计算/证明'})[q.type]||'选择'}</span></div>
     <div class="stem">${mdToHtml(q.stem)}</div>
     ${body}
+    ${prevLabel ? `<button class="next-btn ghost" data-prev style="margin-bottom:10px">${prevLabel}</button>` : ''}
     <button class="next-btn" data-next>${nextLabel}</button>
   </div>`;
 }
@@ -420,13 +437,13 @@ function mdToHtml(s){
 }
 function renderBar(){
   const total = order.length;
-  const done = order.filter(id => state[id] && (state[id].seen || state[id].picked)).length;
+  const done = order.filter(id => state[id] && (state[id].seen || state[id].picked || state[id].visited)).length;
   $('#bar').style.width = (total ? done/total*100 : 0) + '%';
   $('#ptext').textContent = done + ' / ' + total;
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-q],[data-flip],[data-self],[data-next],[data-m],[data-t]');
+  const t = e.target.closest('[data-q],[data-flip],[data-self],[data-next],[data-prev],[data-m],[data-t]');
   if(!t) return;
   if(t.dataset.t !== undefined){
     topicFilter = t.dataset.t;
@@ -469,6 +486,10 @@ document.addEventListener('click', e => {
       state[id].seen = true;
     }
     save(); render(); return;
+  }
+  if(t.dataset.prev !== undefined){
+    curIdx = Math.max(0, curIdx - 1);
+    render(); return;
   }
   if(t.dataset.next !== undefined){
     curIdx++;
