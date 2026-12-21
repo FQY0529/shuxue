@@ -297,13 +297,32 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei
 .next-btn.ghost:hover{border-color:var(--primary);color:var(--primary)}
 
 .empty{text-align:center;color:var(--muted);padding:80px 20px;font-size:15px}
+
+/* ===== 本地登录 ===== */
+.login-mask{position:fixed;inset:0;background:linear-gradient(160deg,var(--primary),var(--primary-dark));display:flex;align-items:center;justify-content:center;padding:24px;z-index:99}
+.login-card{background:#fff;border-radius:24px;padding:28px 24px 22px;width:100%;max-width:360px;box-shadow:0 16px 48px rgba(0,0,0,.25)}
+.login-card h2{font-size:19px;text-align:center;margin-bottom:6px}
+.login-sub{font-size:12px;color:var(--muted);text-align:center;margin-bottom:18px;line-height:1.6}
+.login-card input{width:100%;padding:12px 14px;border:2px solid var(--border);border-radius:12px;font-size:15px;margin-bottom:10px;outline:none;background:var(--bg)}
+.login-card input:focus{border-color:var(--primary);background:#fff}
+.login-card button{width:100%;margin-top:6px;padding:13px 0;border-radius:14px;border:none;background:linear-gradient(135deg,var(--primary),var(--primary-dark));color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+.login-err{color:var(--danger);font-size:12px;min-height:20px;text-align:center;line-height:20px}
+.linkbtn{background:none!important;color:var(--muted)!important;font-size:13px!important;font-weight:400!important;padding:8px 0!important}
+.hidden{display:none!important}
+
+/* ===== 学生 / 错题本工具条 ===== */
+.who{position:relative;z-index:1;text-align:center;color:rgba(255,255,255,.8);font-size:11px;margin:-6px 0 10px;cursor:pointer}
+.wrongbar{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:8px;position:relative;z-index:1;font-size:12px;color:rgba(255,255,255,.85)}
+.wrongbar span{font-weight:600}
+.wrongbar button{padding:4px 12px;border-radius:999px;border:1.5px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;font-size:12px;cursor:pointer}
 @media print{.header,.topicbar{display:none}}
 </style>
 </head>
 <body>
-<div class="app">
+  <div class="app" id="app">
   <div class="header">
     <h1>__TITLE__</h1>
+    <div class="who" id="who" title="点击切换学生"></div>
     <div class="modes">
       <button class="mode on" data-m="seq">顺序</button>
       <button class="mode" data-m="rand">随机</button>
@@ -311,18 +330,40 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei
     </div>
     <div class="progress-wrap"><div class="progress-fill" id="bar"></div></div>
     <div class="progress-text" id="ptext">0 / 0</div>
+    <div class="wrongbar hidden" id="wrongbar">
+      <span id="wrongcount">错题本：0 题</span>
+      <button type="button" data-wrong-replay>错题重刷</button>
+      <button type="button" data-wrong-reset>重置错题本</button>
+    </div>
   </div>
   <div class="topicbar" id="topicbar"></div>
   <div id="list"></div>
 </div>
+<div class="login-mask hidden" id="login">
+  <div class="login-card">
+    <h2 id="login-title">欢迎刷题</h2>
+    <div class="login-sub">填写姓名和学号，错题本和做题进度会自动保存在这台设备上</div>
+    <input id="login-name" placeholder="姓名" maxlength="20" autocomplete="off">
+    <input id="login-sid" placeholder="学号" maxlength="30" autocomplete="off">
+    <div class="login-err" id="login-err"></div>
+    <button type="button" id="login-btn">开始刷题</button>
+    <button type="button" id="login-cancel" class="linkbtn hidden">取消，返回当前学生</button>
+  </div>
+</div>
 __KATEX_JS__
 <script>
 const QUIZ = __QUIZ__;
-const KEY = 'quiz_' + QUIZ.title.replace(/[\\/:*?"<>|\s]+/g,'_');
-let state = {};  // 不恢复历史状态，每次打开都是全新的
-function save(){ localStorage.setItem(KEY, JSON.stringify(state)); }
+const BASE = 'quiz_' + QUIZ.title.replace(/[\\/:*?"<>|\s]+/g,'_');
+let profile = null;   // 当前学生 {name, sid}
+let state = {};       // 按学号持久化的做题记录
 const $ = s => document.querySelector(s);
 let mode = 'seq', order = [], topicFilter = '', curIdx = 0;
+let resetArmed = false, resetTimer = null;
+
+function loadProfile(){ try{ return JSON.parse(localStorage.getItem(BASE + '_profile') || 'null'); }catch(e){ return null; } }
+function stateKey(){ return BASE + '_state_' + (profile ? profile.sid : ''); }
+function loadState(){ try{ return JSON.parse(localStorage.getItem(stateKey()) || '{}') || {}; }catch(e){ return {}; } }
+function save(){ if(!profile) return; try{ localStorage.setItem(stateKey(), JSON.stringify(state)); }catch(e){} }
 
 function getTopics(){
   const set = new Set();
@@ -364,6 +405,7 @@ function render(){
   // 标记当前题为已访问
   if(!state[q.id]) state[q.id] = {};
   state[q.id].visited = true;
+  save();
   list.innerHTML = cardHTML(q);
   renderBar(); renderTopicBar();
   if(window.renderMathInElement){
@@ -440,10 +482,19 @@ function renderBar(){
   const done = order.filter(id => state[id] && (state[id].seen || state[id].picked || state[id].visited)).length;
   $('#bar').style.width = (total ? done/total*100 : 0) + '%';
   $('#ptext').textContent = done + ' / ' + total;
+  updateWrongBar();
+}
+function updateWrongBar(){
+  const bar = $('#wrongbar');
+  if(mode !== 'wrong'){ bar.classList.add('hidden'); return; }
+  const n = QUIZ.questions.filter(q => state[q.id] && state[q.id].wrong).length;
+  bar.classList.remove('hidden');
+  $('#wrongcount').textContent = '错题本：' + n + ' 题';
+  bar.querySelectorAll('button').forEach(b => { b.style.display = n ? '' : 'none'; });
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-q],[data-flip],[data-self],[data-next],[data-prev],[data-m],[data-t]');
+  const t = e.target.closest('[data-q],[data-flip],[data-self],[data-next],[data-prev],[data-m],[data-t],[data-wrong-replay],[data-wrong-reset]');
   if(!t) return;
   if(t.dataset.t !== undefined){
     topicFilter = t.dataset.t;
@@ -474,7 +525,7 @@ document.addEventListener('click', e => {
     const q = qById(id);
     if(q.type === 'judge'){
       state[id].picked = k;
-      state[id].wrong = (k !== q.answer);
+      state[id].wrong = (String(q.answer) !== k);
       state[id].seen = true;
     } else {
       const ans = String(q.answer||'').trim().toUpperCase().replace(/[^A-H]/,'');
@@ -486,6 +537,28 @@ document.addEventListener('click', e => {
       state[id].seen = true;
     }
     save(); render(); return;
+  }
+  if(t.dataset.wrongReplay !== undefined){
+    // 错题重刷：清掉错题的作答状态重新做（wrong 标记保留，做对了才移出错题本）
+    QUIZ.questions.forEach(q => {
+      const s = state[q.id];
+      if(s && s.wrong){ delete s.seen; delete s.picked; delete s.self; }
+    });
+    save(); buildOrder(); curIdx = 0; render(); return;
+  }
+  if(t.dataset.wrongReset !== undefined){
+    // 重置错题本：二次确认
+    if(!resetArmed){
+      resetArmed = true;
+      t.textContent = '再点一次确认';
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => { resetArmed = false; const b = document.querySelector('[data-wrong-reset]'); if(b) b.textContent = '重置错题本'; }, 4000);
+      return;
+    }
+    resetArmed = false; clearTimeout(resetTimer);
+    t.textContent = '重置错题本';
+    QUIZ.questions.forEach(q => { if(state[q.id]) state[q.id].wrong = false; });
+    save(); buildOrder(); curIdx = 0; render(); return;
   }
   if(t.dataset.prev !== undefined){
     curIdx = Math.max(0, curIdx - 1);
@@ -511,7 +584,44 @@ document.addEventListener('click', e => {
   }
 });
 
-buildOrder(); render();
+// ===== 本地登录（姓名 + 学号，数据按学号存本机） =====
+function updateWho(){ $('#who').textContent = profile ? (profile.name + ' · ' + profile.sid + '　切换学生') : ''; }
+function startApp(){
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  updateWho();
+  buildOrder(); render();
+}
+function showLogin(switching){
+  $('#app').classList.add('hidden');
+  $('#login').classList.remove('hidden');
+  $('#login-title').textContent = switching ? '切换学生' : '欢迎刷题';
+  $('#login-name').value = switching && profile ? profile.name : '';
+  $('#login-sid').value = switching && profile ? profile.sid : '';
+  $('#login-cancel').classList.toggle('hidden', !switching);
+  $('#login-err').textContent = switching ? '输入另一位同学的姓名和学号即可切换' : '';
+}
+function doLogin(){
+  const name = $('#login-name').value.trim();
+  const sid = $('#login-sid').value.trim();
+  if(!name){ $('#login-err').textContent = '请填写姓名'; return; }
+  if(!sid){ $('#login-err').textContent = '请填写学号'; return; }
+  $('#login-err').textContent = '';
+  profile = { name, sid };
+  try{ localStorage.setItem(BASE + '_profile', JSON.stringify(profile)); }catch(e){}
+  state = loadState();
+  mode = 'seq'; topicFilter = '';
+  document.querySelectorAll('.mode').forEach(b => b.classList.toggle('on', b.dataset.m === 'seq'));
+  startApp();
+}
+document.getElementById('login-btn').addEventListener('click', doLogin);
+['login-name','login-sid'].forEach(id => document.getElementById(id).addEventListener('keydown', e => { if(e.key === 'Enter') doLogin(); }));
+document.getElementById('login-cancel').addEventListener('click', () => { $('#login').classList.add('hidden'); $('#app').classList.remove('hidden'); });
+document.getElementById('who').addEventListener('click', () => { if(profile) showLogin(true); });
+
+profile = loadProfile();
+if(profile && profile.name && profile.sid){ state = loadState(); startApp(); }
+else { showLogin(false); }
 </script>
 </body>
 </html>'''
