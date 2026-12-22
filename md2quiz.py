@@ -315,6 +315,33 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei
 .wrongbar{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:8px;position:relative;z-index:1;font-size:12px;color:rgba(255,255,255,.85)}
 .wrongbar span{font-weight:600}
 .wrongbar button{padding:4px 12px;border-radius:999px;border:1.5px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;font-size:12px;cursor:pointer}
+
+/* ===== 模拟测试 ===== */
+.tstat{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:18px 0 6px;text-align:center}
+.tstat div{background:var(--bg);border-radius:12px;padding:10px 4px}
+.tstat b{display:block;font-size:19px;color:var(--primary);font-weight:700}
+.tstat span{font-size:11px;color:var(--muted)}
+.thist{margin-top:10px;border-top:1px solid var(--border);padding-top:8px}
+.thist div{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);padding:3px 2px}
+.thist b{color:var(--text)}
+.test-head{font-size:19px;font-weight:700;text-align:center;margin-bottom:8px}
+.test-intro{font-size:13px;color:var(--muted);line-height:1.8;background:var(--bg);border-radius:12px;padding:12px 14px;margin-bottom:6px}
+.test-empty{text-align:center;color:var(--muted);font-size:13px;padding:16px 0}
+.test-meta{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:4px}
+.test-input{width:100%;margin-top:16px;padding:12px 14px;border:2px solid var(--border);border-radius:12px;font-size:15px;outline:none;background:var(--bg)}
+.test-input:focus{border-color:var(--primary);background:#fff}
+.opt.picked{border-color:var(--primary);background:var(--primary-light);box-shadow:0 4px 12px rgba(91,110,245,.15)}
+.opt.picked .key{background:var(--primary);color:#fff}
+.test-score{text-align:center;font-size:52px;font-weight:800;color:var(--primary);line-height:1.2}
+.test-score span{font-size:18px;color:var(--muted);font-weight:600}
+.test-sub{text-align:center;font-size:13px;color:var(--muted);margin-bottom:6px}
+.tbtnrow{display:flex;gap:10px;margin-top:12px}
+.tbtnrow .next-btn{flex:1;width:auto;margin-top:0}
+.test-wrong{margin-top:18px;border-top:1px solid var(--border);padding-top:14px}
+.test-wrong h4{font-size:14px;margin-bottom:8px}
+.test-wrong details{background:var(--bg);border-radius:12px;padding:10px 12px;margin-bottom:8px;font-size:13px}
+.test-wrong summary{cursor:pointer;color:var(--primary);font-weight:600}
+.test-wrong .sol{margin-top:8px;padding:12px;font-size:13px;line-height:1.8}
 @media print{.header,.topicbar{display:none}}
 </style>
 </head>
@@ -327,6 +354,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei
       <button class="mode on" data-m="seq">顺序</button>
       <button class="mode" data-m="rand">随机</button>
       <button class="mode" data-m="wrong">错题本</button>
+      <button class="mode" data-m="test">模拟测试</button>
     </div>
     <div class="progress-wrap"><div class="progress-fill" id="bar"></div></div>
     <div class="progress-text" id="ptext">0 / 0</div>
@@ -359,6 +387,7 @@ let state = {};       // 按学号持久化的做题记录
 const $ = s => document.querySelector(s);
 let mode = 'seq', order = [], topicFilter = '', curIdx = 0;
 let resetArmed = false, resetTimer = null;
+let test = null, testHistory = [];   // 模拟测试：当前测试 / 历史成绩
 
 function loadProfile(){ try{ return JSON.parse(localStorage.getItem(BASE + '_profile') || 'null'); }catch(e){ return null; } }
 function stateKey(){ return BASE + '_state_' + (profile ? profile.sid : ''); }
@@ -394,6 +423,8 @@ function buildOrder(){
 function qById(id){ return QUIZ.questions.find(q => q.id === id); }
 
 function render(){
+  if(mode === 'test'){ renderTest(); return; }
+  $('#topicbar').style.display = '';
   const list = $('#list');
   if(!order.length){
     list.innerHTML = '<div class="empty">错题本是空的，先去做几道题吧</div>';
@@ -474,6 +505,7 @@ function cardHTML(q){
   </div>`;
 }
 function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function escA(s){ return esc(s).replace(/"/g,'&quot;'); }
 function mdToHtml(s){
   return s.split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g,'<br>')}</p>`).join('');
 }
@@ -494,7 +526,7 @@ function updateWrongBar(){
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-q],[data-flip],[data-self],[data-next],[data-prev],[data-m],[data-t],[data-wrong-replay],[data-wrong-reset]');
+  const t = e.target.closest('[data-q],[data-flip],[data-self],[data-next],[data-prev],[data-m],[data-t],[data-wrong-replay],[data-wrong-reset],[data-test-start],[data-test-again],[data-test-home],[data-test-pick],[data-test-reveal],[data-test-self],[data-test-prev],[data-test-next],[data-test-submit]');
   if(!t) return;
   if(t.dataset.t !== undefined){
     topicFilter = t.dataset.t;
@@ -560,6 +592,36 @@ document.addEventListener('click', e => {
     QUIZ.questions.forEach(q => { if(state[q.id]) state[q.id].wrong = false; });
     save(); buildOrder(); curIdx = 0; render(); return;
   }
+  if(t.dataset.testStart !== undefined || t.dataset.testAgain !== undefined){ startTest(); return; }
+  if(t.dataset.testHome !== undefined){ test = null; renderTest(); return; }
+  if(t.dataset.testPick !== undefined){
+    if(!test || test.submitted) return;
+    const id = test.qids[test.idx];
+    if(!test.answers[id]) test.answers[id] = {};
+    test.answers[id].picked = t.dataset.testPick;
+    renderTest(); return;
+  }
+  if(t.dataset.testReveal !== undefined){
+    if(!test || test.submitted) return;
+    const id = test.qids[test.idx];
+    if(!test.answers[id]) test.answers[id] = {};
+    test.answers[id].revealed = true;
+    renderTest(); return;
+  }
+  if(t.dataset.testSelf !== undefined){
+    if(!test || test.submitted) return;
+    const id = test.qids[test.idx];
+    if(!test.answers[id]) test.answers[id] = {};
+    test.answers[id].self = t.dataset.testSelf === '1' ? 1 : 0;
+    renderTest(); return;
+  }
+  if(t.dataset.testPrev !== undefined){
+    if(test && test.idx > 0){ test.idx--; renderTest(); } return;
+  }
+  if(t.dataset.testNext !== undefined){
+    if(test && test.idx < test.qids.length - 1){ test.idx++; renderTest(); } return;
+  }
+  if(t.dataset.testSubmit !== undefined){ submitTest(); return; }
   if(t.dataset.prev !== undefined){
     curIdx = Math.max(0, curIdx - 1);
     render(); return;
@@ -584,7 +646,136 @@ document.addEventListener('click', e => {
   }
 });
 
-// ===== 本地登录（姓名 + 学号，数据按学号存本机） =====
+document.addEventListener('input', e => {
+  if(e.target && e.target.id === 'test-input' && test && !test.submitted){
+    const id = test.qids[test.idx];
+    if(!test.answers[id]) test.answers[id] = {};
+    test.answers[id].text = e.target.value;
+  }
+});
+
+// ===== 模拟测试：从题库随机抽选择+填空 =====
+const TEST_CFG = { nChoice: 20, nFill: 10, pChoice: 3, pFill: 4, full: 100 };
+function testPts(q){ return q.type === 'choice' ? TEST_CFG.pChoice : TEST_CFG.pFill; }
+function testsKey(){ return BASE + '_tests_' + (profile ? profile.sid : ''); }
+function loadTests(){ try{ return JSON.parse(localStorage.getItem(testsKey()) || '[]') || []; }catch(e){ return []; } }
+function saveTests(){ if(!profile) return; try{ localStorage.setItem(testsKey(), JSON.stringify(testHistory)); }catch(e){} }
+function shuffleArr(a){ for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+function fmtTime(ts){ const d = new Date(ts); const p = n => String(n).padStart(2,'0'); return (d.getMonth()+1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()); }
+function testStats(){
+  const n = testHistory.length;
+  if(!n) return null;
+  const scores = testHistory.map(t => Number(t.score) || 0);
+  const avg = Math.round(scores.reduce((a,b) => a + b, 0) / n * 10) / 10;
+  return { n, avg, max: Math.max(...scores), min: Math.min(...scores) };
+}
+function statsHTML(){
+  const st = testStats();
+  if(!st) return '<div class="test-empty">还没有测试记录，开始第一次模拟测试吧</div>';
+  const hist = testHistory.slice(-8).reverse().map(t => `<div><span>${fmtTime(t.ts)}</span><b>${t.score} 分</b></div>`).join('');
+  return `<div class="tstat"><div><b>${st.n}</b><span>测试次数</span></div><div><b>${st.avg}</b><span>平均分</span></div><div><b>${st.max}</b><span>最高分</span></div><div><b>${st.min}</b><span>最低分</span></div></div><div class="thist">${hist}</div>`;
+}
+function renderTest(){
+  $('#topicbar').style.display = 'none';
+  if(test && !test.submitted){ renderTestQuestion(); return; }
+  if(test && test.submitted){ renderTestResult(); return; }
+  renderTestHome();
+}
+function renderTestHome(){
+  $('#list').innerHTML = `<div class="qcard">
+    <div class="test-head">模拟测试</div>
+    <div class="test-intro">从题库随机抽 30 题：<b>单项选择题 20 题</b>（每题 3 分）+ <b>填空题 10 题</b>（每题 4 分），满分 100 分。<br>填空题查看参考答案后自己判定对错（未自评按答错计）。交卷后给出成绩，错题自动加入错题本，成绩计入下方统计。</div>
+    <button class="next-btn" data-test-start>开始测试</button>
+    ${statsHTML()}
+  </div>`;
+  $('#bar').style.width = '0%'; $('#ptext').textContent = '模拟测试';
+}
+function startTest(){
+  const choices = shuffleArr(QUIZ.questions.filter(q => q.type === 'choice').map(q => q.id));
+  const fills = shuffleArr(QUIZ.questions.filter(q => q.type === 'fill').map(q => q.id));
+  const ids = choices.slice(0, TEST_CFG.nChoice).concat(fills.slice(0, TEST_CFG.nFill));
+  test = { qids: ids, idx: 0, answers: {}, submitted: false, result: null };
+  renderTest();
+}
+function renderTestQuestion(){
+  const total = test.qids.length;
+  const id = test.qids[test.idx];
+  const q = qById(id);
+  const a = test.answers[id] || {};
+  const isLast = test.idx === total - 1;
+  const pts = testPts(q);
+  let body = '';
+  if(q.type === 'choice'){
+    const opts = q.options.map(o => `<div class="opt ${a.picked === o.key ? 'picked' : ''}" data-test-pick="${o.key}"><div class="key">${o.key}</div><div class="otext">${esc(o.text)}</div></div>`).join('');
+    body = `<div class="opts">${opts}</div>`;
+  } else {
+    body = `<input id="test-input" class="test-input" placeholder="在这里写下你的答案（可以留空）" value="${escA(a.text || '')}">
+      ${a.revealed ? `<div class="answer"><div class="ah ok">参考答案</div><div class="sol">${esc(q.solution)}</div></div>
+      <div class="self"><button class="ok ${a.self === 1 ? 'on' : ''}" data-test-self="1">答对了 +${pts}</button><button class="no ${a.self === 0 ? 'on' : ''}" data-test-self="0">答错了 0</button></div>` : `<button class="flip-btn" data-test-reveal>查看参考答案并自评</button>`}`;
+  }
+  $('#list').innerHTML = `<div class="qcard">
+    <div class="test-meta"><span>第 ${test.idx + 1} / ${total} 题</span><span>${q.type === 'choice' ? '选择题' : '填空题'} · ${pts} 分</span></div>
+    <div class="stem">${mdToHtml(q.stem)}</div>
+    ${body}
+    <div class="tbtnrow">
+      ${test.idx > 0 ? `<button class="next-btn ghost" data-test-prev>上一题</button>` : ''}
+      ${isLast ? `<button class="next-btn" data-test-submit>交卷</button>` : `<button class="next-btn" data-test-next>下一题</button>`}
+    </div>
+  </div>`;
+  $('#bar').style.width = Math.round((test.idx + 1) / total * 100) + '%';
+  $('#ptext').textContent = `模拟测试 ${test.idx + 1} / ${total}`;
+}
+function submitTest(){
+  if(!test || test.submitted) return;
+  let score = 0, correct = 0, wrong = [];
+  for(const id of test.qids){
+    const q = qById(id);
+    const a = test.answers[id] || {};
+    let ok = false;
+    if(q.type === 'choice'){
+      ok = String(a.picked || '').toUpperCase() === String(q.answer || '').trim().toUpperCase();
+      if(!state[id]) state[id] = {};
+      state[id].seen = true;
+      state[id].picked = a.picked ? [a.picked] : [];
+      state[id].wrong = !ok;
+    } else {
+      ok = a.self === 1;
+      if(!state[id]) state[id] = {};
+      state[id].seen = true;
+      state[id].self = ok ? 1 : 0;
+      state[id].wrong = !ok;
+    }
+    if(ok){ score += testPts(q); correct += 1; } else wrong.push(id);
+  }
+  test.submitted = true;
+  test.result = { score, full: TEST_CFG.full, correct, total: test.qids.length, wrong };
+  testHistory.push({ ts: Date.now(), score, full: TEST_CFG.full, correct, total: test.qids.length });
+  saveTests(); save();
+  renderTest();
+}
+function renderTestResult(){
+  const r = test.result;
+  const wrongs = test.qids.filter(id => r.wrong.includes(id));
+  const wrongHtml = wrongs.length ? `<div class="test-wrong"><h4>错题回顾（${wrongs.length} 题，已加入错题本）</h4>` + wrongs.map(id => {
+      const q = qById(id); const a = test.answers[id] || {};
+      const mine = q.type === 'choice' ? `你的答案：${a.picked || '未答'} · 正确答案：${String(q.answer).toUpperCase()}` : `自评：${a.self === 1 ? '答对' : '答错'}`;
+      return `<details><summary>${q.type === 'choice' ? '选择题' : '填空题'} · ${mine}</summary><div class="stem" style="margin-top:8px;font-size:14px">${mdToHtml(q.stem)}</div><div class="sol">${esc(q.solution)}</div></details>`;
+    }).join('') + '</div>' : '';
+  $('#list').innerHTML = `<div class="qcard">
+    <div class="test-score">${r.score}<span> / ${r.full}</span></div>
+    <div class="test-sub">答对 ${r.correct} / ${r.total} 题${wrongs.length ? ' · 错题已加入错题本' : ' · 全部答对！'}</div>
+    ${statsHTML()}
+    <button class="next-btn" data-test-again>再测一次</button>
+    <div class="tbtnrow">
+      <button class="next-btn ghost" data-test-home>返回测试首页</button>
+      <button class="next-btn ghost" data-m="wrong">去错题本</button>
+    </div>
+    ${wrongHtml}
+  </div>`;
+  $('#bar').style.width = '100%'; $('#ptext').textContent = `模拟测试成绩 ${r.score} / ${r.full}`;
+}
+
+// ===== 本地登录（姓名 + 学号，数据按学号存本机） ===== 
 function updateWho(){ $('#who').textContent = profile ? (profile.name + ' · ' + profile.sid + '　切换学生') : ''; }
 function startApp(){
   $('#login').classList.add('hidden');
@@ -610,6 +801,7 @@ function doLogin(){
   profile = { name, sid };
   try{ localStorage.setItem(BASE + '_profile', JSON.stringify(profile)); }catch(e){}
   state = loadState();
+  test = null; testHistory = loadTests();
   mode = 'seq'; topicFilter = '';
   document.querySelectorAll('.mode').forEach(b => b.classList.toggle('on', b.dataset.m === 'seq'));
   startApp();
@@ -620,7 +812,7 @@ document.getElementById('login-cancel').addEventListener('click', () => { $('#lo
 document.getElementById('who').addEventListener('click', () => { if(profile) showLogin(true); });
 
 profile = loadProfile();
-if(profile && profile.name && profile.sid){ state = loadState(); startApp(); }
+if(profile && profile.name && profile.sid){ state = loadState(); testHistory = loadTests(); startApp(); }
 else { showLogin(false); }
 </script>
 </body>
